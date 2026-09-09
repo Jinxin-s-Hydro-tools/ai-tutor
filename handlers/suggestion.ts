@@ -16,7 +16,7 @@ import {
 import { AiAnalysisDoc, AiDomainAccessDoc } from '../types';
 import {
     buildUserPrompt, cfg, cfgNumber, creditId, creditQuery, escapeRegex, isObjectiveProblem, looksInterruptedReply,
-    monthKey, monthlyQuotaBonus, monthlyQuotaCap, parseIntegerCell, resolveAiTutorDomain, resolveProvider, splitImportLine,
+    getDomainAiConfig, isDomainAiEnabled, monthKey, monthlyQuotaBonus, monthlyQuotaCap, parseIntegerCell, resolveAiTutorDomain, resolveProvider, splitImportLine,
 } from '../utils';
 
 export class AiSuggestionHandler extends Handler {
@@ -51,6 +51,9 @@ export class AiSuggestionHandler extends Handler {
             domainId: rdoc.domainId,
             uid: rdoc.uid,
         }) as AiDomainAccessDoc | null;
+        if (!isDomainAiEnabled(await getDomainAiConfig(this.ctx, rdoc.domainId))) {
+            throw new ForbiddenError('当前域已关闭 AI 功能，请联系域管理员开启。');
+        }
         this.aiEnabled = !!access?.enabled;
         if (!this.aiEnabled) throw new ForbiddenError('老师尚未为你开启这道题所在域的 AI 刷题建议功能。');
         const month = monthKey();
@@ -852,11 +855,13 @@ export class AiSuggestionAvailabilityHandler extends Handler {
             domainId: rdoc.domainId,
             uid: rdoc.uid,
         }) as AiDomainAccessDoc | null;
-        const aiEnabled = !!access?.enabled;
+        const domainEnabled = isDomainAiEnabled(await getDomainAiConfig(this.ctx, rdoc.domainId));
+        const aiEnabled = domainEnabled && !!access?.enabled;
         this.response.body = {
             ok: !!pdoc && !isObjectiveProblem(pdoc) && aiEnabled,
             objective: isObjectiveProblem(pdoc),
             enabled: aiEnabled,
+            domainEnabled,
         };
     }
 }

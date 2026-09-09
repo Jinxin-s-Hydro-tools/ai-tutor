@@ -294,11 +294,11 @@ export async function apply(ctx: Context) {
         ai_tutor_domain_records: 'AI 用户使用记录',
         ai_tutor_proctor: 'AI 可疑普查',
         ai_tutor_domain_quota: '追加 AI 可用次数',
-        ai_tutor_domain_batch: '批量设置 AI 积分 / 可用上限',
+        ai_tutor_domain_batch: '批量开启 / 设置 AI Tutor',
         domain_ai_tutor_manage: 'AI 刷题管理',
         domain_ai_tutor_records: 'AI 用户使用记录',
         domain_ai_tutor_proctor: 'AI 可疑普查',
-        domain_ai_tutor_batch: '批量设置 AI 积分 / 可用上限',
+        domain_ai_tutor_batch: '批量开启 / 设置 AI Tutor',
         domain_ai_tutor_quota: '追加 AI 可用次数',
         'AI Problem Suggestion': 'AI 刷题建议',
     });
@@ -309,11 +309,11 @@ export async function apply(ctx: Context) {
         ai_tutor_domain_records: 'AI Tutor User Records',
         ai_tutor_proctor: 'AI Suspicion Review',
         ai_tutor_domain_quota: 'AI Tutor Quota Adjustment',
-        ai_tutor_domain_batch: 'AI Tutor Batch Adjustment',
+        ai_tutor_domain_batch: 'AI Tutor Batch Access / Adjustment',
         domain_ai_tutor_manage: 'AI Tutor Access',
         domain_ai_tutor_records: 'AI Tutor User Records',
         domain_ai_tutor_proctor: 'AI Suspicion Review',
-        domain_ai_tutor_batch: 'AI Tutor Batch Adjustment',
+        domain_ai_tutor_batch: 'AI Tutor Batch Access / Adjustment',
         domain_ai_tutor_quota: 'AI Tutor Quota Adjustment',
     });
 }

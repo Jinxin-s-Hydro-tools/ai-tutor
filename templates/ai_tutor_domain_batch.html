@@ -1,18 +1,88 @@
 {% extends "domain_base.html" %}
 {% block domain_content %}
-<div class="section">
+<div class="section ai-batch-section">
   <div class="section__header ai-batch-header">
     <div>
-      <h1 class="section__title">{{ domain.name }}：批量设置 AI 积分 / 可用上限</h1>
-      <span class="ai-batch-subtitle">所有数值都是增量；负数最多扣到 0，不会产生负数。</span>
+      <h1 class="section__title">AI 批量设置</h1>
+      <span class="ai-batch-subtitle">{{ domain.name }} · 统一管理用户 AI 权限、积分与本月可用上限</span>
     </div>
-    <a class="rounded button" href="{{ url('ai_tutor_domain_manage') }}">返回 AI 刷题管理</a>
+    <a class="button" href="{{ url('ai_tutor_domain_manage') }}">返回 AI 刷题管理</a>
   </div>
   <div class="section__body">
     {% if messages and messages|length %}
-      <pre class="ai-batch-messages">{% for message in messages %}{{ message }}
+      <pre class="ai-batch-messages{% if messageType %} ai-batch-messages--{{ messageType }}{% endif %}">{% for message in messages %}{{ message }}
 {% endfor %}</pre>
     {% endif %}
+    <div class="ai-batch-group-heading"><h2>功能权限</h2><p>按用户名单或小组，统一开启或关闭 AI 功能。</p></div>
+    <div class="ai-batch-grid ai-access-grid">
+      <form method="post" class="ai-batch-card ai-batch-card--primary">
+        <input type="hidden" name="csrfToken" value="{{ handler.csrfToken }}">
+        <h2>按用户名单设置</h2>
+        <p>每行一个用户名或 UID；也兼容只取逗号 / Tab 分隔后的第一列。</p>
+        <label>
+          <span>预览操作</span>
+          <select name="accessAction">
+            <option value="enable" {% if accessAction == 'enable' %}selected{% endif %}>开启 AI Tutor</option>
+            <option value="disable" {% if accessAction == 'disable' %}selected{% endif %}>关闭 AI Tutor</option>
+          </select>
+        </label>
+        <label>
+          <span>学生名单</span>
+          <textarea name="accessText" required rows="8" placeholder="alice&#10;1002&#10;bob">{{ accessText }}</textarea>
+        </label>
+        <label>
+          <span>操作说明</span>
+          <input type="text" name="remark" value="{{ remark }}" maxlength="200" placeholder="例如：本班统一开启 AI 刷题">
+        </label>
+        <div class="ai-batch-actions">
+          <button class="button" type="submit" name="operation" value="accessTextPreview">预览</button>
+          <button class="primary button" type="submit" name="operation" value="accessTextEnable"
+                  title="校验用户范围后，统一开启 AI 功能权限">批量开启</button>
+          <button class="button" type="submit" name="operation" value="accessTextDisable"
+                  title="校验用户范围后，统一关闭 AI 功能权限">批量关闭</button>
+        </div>
+      </form>
+
+      <form method="post" class="ai-batch-card ai-batch-card--primary">
+        <input type="hidden" name="csrfToken" value="{{ handler.csrfToken }}">
+        <h2>按小组设置</h2>
+        <p>选择当前域内小组，统一设置组内用户的功能状态。</p>
+        <label>
+          <span>小组</span>
+          <select name="accessGroupName" data-group-search required>
+            <option value="">请选择小组</option>
+            {% for group in groups %}
+              <option value="{{ group.name }}" {% if accessGroupName == group.name %}selected{% endif %}>
+                {{ group.name }}（{{ group.uids|length }} 人）
+              </option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          <span>预览操作</span>
+          <select name="accessAction">
+            <option value="enable" {% if accessAction == 'enable' %}selected{% endif %}>开启 AI Tutor</option>
+            <option value="disable" {% if accessAction == 'disable' %}selected{% endif %}>关闭 AI Tutor</option>
+          </select>
+        </label>
+        <label>
+          <span>操作说明</span>
+          <input type="text" name="remark" value="{{ remark }}" maxlength="200" placeholder="例如：竞赛班统一开启">
+        </label>
+        <div class="ai-batch-actions">
+          <button class="button" type="submit" name="operation" value="accessGroupPreview">预览</button>
+          <button class="primary button" type="submit" name="operation" value="accessGroupEnable"
+                  title="校验用户范围后，统一开启 AI 功能权限">批量开启</button>
+          <button class="button" type="submit" name="operation" value="accessGroupDisable"
+                  title="校验用户范围后，统一关闭 AI 功能权限">批量关闭</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="ai-batch-group-heading ai-batch-group-heading--spaced">
+      <h2>积分与可用上限</h2><p>所有数值均为增量；负数最多扣到 0，不会产生负数。</p>
+    </div>
+
     <div class="ai-batch-grid">
       <form method="post" class="ai-batch-card">
         <input type="hidden" name="csrfToken" value="{{ handler.csrfToken }}">
@@ -35,9 +105,9 @@
           <input type="text" name="remark" value="{{ remark }}" maxlength="200" placeholder="例如：课堂统一调整">
         </label>
         <div class="ai-batch-actions">
-          <button class="rounded button" type="submit" name="operation" value="textPreview">预览</button>
-          <button class="rounded primary button" type="submit" name="operation" value="textImport"
-                  {% if previewType != 'text' or not canImport %}disabled{% endif %}>
+          <button class="button" type="submit" name="operation" value="textPreview">预览</button>
+          <button class="primary button" type="submit" name="operation" value="textImport"
+                  title="直接导入；系统会先校验文本内容，有错误则不会导入">
             确认导入
           </button>
         </div>
@@ -49,7 +119,7 @@
         <p>选择当前域内小组，再选择调整积分或本月可用上限。</p>
         <label>
           <span>小组</span>
-          <select name="groupName">
+          <select name="groupName" data-group-search>
             <option value="">请选择小组</option>
             {% for group in groups %}
               <option value="{{ group.name }}" {% if groupName == group.name %}selected{% endif %}>
@@ -74,9 +144,9 @@
           <input type="text" name="remark" value="{{ remark }}" maxlength="200" placeholder="例如：小组统一奖励">
         </label>
         <div class="ai-batch-actions">
-          <button class="rounded button" type="submit" name="operation" value="groupPreview">预览</button>
-          <button class="rounded primary button" type="submit" name="operation" value="groupImport"
-                  {% if previewType != 'group' or not canImport %}disabled{% endif %}>
+          <button class="button" type="submit" name="operation" value="groupPreview">预览</button>
+          <button class="primary button" type="submit" name="operation" value="groupImport"
+                  title="直接导入；系统会先校验小组和调整值，有错误则不会导入">
             确认导入
           </button>
         </div>
@@ -86,10 +156,10 @@
 </div>
 
 {% if previewRows and previewRows|length %}
-  <div class="section">
+  <div class="section ai-batch-section">
     <div class="section__header">
-      <h1 class="section__title">预览结果</h1>
-      <span class="ai-batch-subtitle">共 {{ previewRows|length }} 行。确认导入前请检查无误。</span>
+      <h1 class="section__title">{{ previewTitle }}</h1>
+      <span class="ai-batch-subtitle">共 {{ previewRows|length }} 行。{{ previewSubtitle }}</span>
     </div>
     <div class="section__body no-padding">
       <div class="ai-table-wrap">
@@ -99,6 +169,7 @@
               <th>#</th>
               <th>用户</th>
               <th>域</th>
+              <th class="col--center">AI 状态变化</th>
               <th class="col--center">积分变化</th>
               <th class="col--center">积分结果</th>
               <th class="col--center">可用上限变化</th>
@@ -115,6 +186,14 @@
                   {% if row.uid %}<span class="text-gray">#{{ row.uid }}</span>{% endif %}
                 </td>
                 <td>{{ row.domainId }}</td>
+                <td class="col--center">
+                  {% if row.accessAction is defined %}
+                    {% if row.accessBefore %}已开启{% else %}未开启{% endif %}
+                    ->
+                    {% if row.accessAfter %}已开启{% else %}未开启{% endif %}
+                    {% if row.willChange == false %}<div class="text-gray">无需变更</div>{% endif %}
+                  {% endif %}
+                </td>
                 <td class="col--center">
                   {% if row.creditDelta is defined and row.creditDelta != null %}
                     {{ row.creditDelta }}{% if row.creditEffective is defined and row.creditEffective != row.creditDelta %}<div class="text-gray">实际 {{ row.creditEffective }}</div>{% endif %}
@@ -148,50 +227,237 @@
 {% endif %}
 
 <style>
+  .ai-batch-section {
+    --ai-blue: #337fc1; --ai-text: #24364b; --ai-muted: #66788a;
+    border-radius: 12px; overflow: hidden; color: var(--ai-text); margin-left: 0; margin-right: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .ai-batch-section > .section__body { padding: 24px; }
+  .ai-batch-section > .section__body.no-padding { padding: 0; }
   .ai-batch-header {
-    align-items: center; display: flex; gap: 16px; justify-content: space-between;
+    align-items: center; display: flex; gap: 20px; justify-content: space-between;
+    padding: 26px 24px; border-bottom: 1px solid #e8eef4;
   }
-  .ai-batch-subtitle { color: #78828d; display: block; font-size: 13px; margin-top: 5px; }
-  .ai-batch-messages {
-    background: #f7f9fa; border: 1px solid #dfe6ec; border-radius: 6px;
-    font-size: 13px; line-height: 1.6; margin: 0 0 16px; max-height: 220px;
-    overflow: auto; padding: 10px 12px; white-space: pre-wrap;
+  .ai-batch-header > div { min-width: 0; }
+  .ai-batch-section .section__title {
+    color: var(--ai-text); font-size: 24px; font-weight: 600; line-height: 1.4; margin: 0;
   }
-  .ai-batch-grid {
-    display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+  .ai-batch-subtitle { color: var(--ai-muted); display: block; font-size: 13px; line-height: 1.7; margin-top: 7px; overflow-wrap: anywhere; }
+  .ai-batch-group-heading { margin-bottom: 18px; }
+  .ai-batch-group-heading h2 { color: var(--ai-text); font-size: 17px; font-weight: 600; line-height: 1.5; margin: 0 0 5px; }
+  .ai-batch-group-heading p { color: var(--ai-muted); font-size: 13px; line-height: 1.7; margin: 0; }
+  .ai-batch-group-heading--spaced { border-top: 1px solid #e8eef4; margin-top: 30px; padding-top: 26px; }
+  .ai-batch-grid { display: grid; gap: 20px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
   .ai-batch-card {
-    background: #f8fafb; border: 1px solid #e1e7ec; border-radius: 6px;
-    margin: 0; padding: 16px;
+    background: #f8fafc; border: 1px solid #e1e8ef; border-radius: 10px;
+    display: flex; flex-direction: column; min-width: 0; margin: 0; padding: 22px;
   }
-  .ai-batch-card h2 { font-size: 16px; margin: 0 0 5px; }
-  .ai-batch-card p { color: #6b7782; font-size: 13px; margin: 0 0 12px; }
-  .ai-batch-card label { display: block; margin: 0 0 12px; }
-  .ai-batch-card label span {
-    color: #33424f; display: block; font-weight: 500; margin-bottom: 6px;
+  .ai-batch-card--primary { background: #f7fbff; border-color: #d6e6f3; }
+  .ai-batch-card h2 { color: var(--ai-text); font-size: 16px; font-weight: 600; line-height: 1.5; margin: 0 0 6px; }
+  .ai-batch-card p { color: var(--ai-muted); font-size: 13px; line-height: 1.7; margin: 0 0 22px; }
+  .ai-batch-card label { display: block; margin: 0 0 18px; }
+  .ai-batch-card label > span { color: #3e5165; display: block; font-size: 13px; font-weight: 500; line-height: 1.5; margin-bottom: 8px; }
+  .ai-batch-card input:not([type="hidden"]), .ai-batch-card select, .ai-batch-card textarea {
+    background-color: #fff; border: 1px solid #ced9e3; border-radius: 6px; box-shadow: none;
+    box-sizing: border-box; color: var(--ai-text); font-family: inherit; font-size: 13px;
+    line-height: 1.5; margin: 0; max-width: 100%; width: 100%; padding: 10px 12px;
+    transition: border-color .15s, box-shadow .15s;
   }
-  .ai-batch-card input, .ai-batch-card select, .ai-batch-card textarea {
-    box-sizing: border-box; margin: 0; width: 100%;
+  .ai-batch-card input:not([type="hidden"]), .ai-batch-card select { height: 42px; }
+  .ai-batch-card select { padding-right: 28px; text-overflow: ellipsis; }
+  .ai-batch-card textarea { font-family: Consolas, "SFMono-Regular", monospace; height: 150px; min-height: 110px; line-height: 1.8; resize: vertical; }
+  .ai-batch-card input::placeholder, .ai-batch-card textarea::placeholder { color: #8391a0; opacity: 1; }
+  .ai-batch-card input:focus, .ai-batch-card select:focus, .ai-batch-card textarea:focus {
+    outline: none; border-color: #4c94d0; box-shadow: 0 0 0 3px rgba(51, 127, 193, .12);
   }
-  .ai-batch-card textarea { font-family: Consolas, Menlo, monospace; resize: vertical; }
   .ai-batch-actions {
-    align-items: center; border-top: 1px solid #e1e7ec; display: flex; gap: 8px;
-    justify-content: flex-end; margin-top: 14px; padding-top: 14px;
+    align-items: center; border-top: 1px solid #e1e8ef; display: flex; flex-wrap: wrap; gap: 8px;
+    justify-content: flex-end; margin-top: auto; padding-top: 18px;
   }
-  .ai-batch-actions .button { margin: 0; }
+  .ai-batch-section .button {
+    align-items: center; background: #fff; border: 1px solid #ced9e3; border-radius: 7px;
+    box-shadow: none; box-sizing: border-box; color: #43586d; cursor: pointer; display: inline-flex;
+    font-family: inherit; font-size: 13px; font-weight: 500; justify-content: center; line-height: 1.4;
+    min-height: 38px; margin: 0; padding: 9px 15px; text-decoration: none; white-space: nowrap;
+    transition: background-color .15s, border-color .15s;
+  }
+  .ai-batch-header > .button { flex-shrink: 0; }
+  .ai-batch-section .button:hover { background: #edf4fa; border-color: #a8c3d9; }
+  .ai-batch-section .button.primary { background: var(--ai-blue); border-color: var(--ai-blue); color: #fff; }
+  .ai-batch-section .button.primary:hover { background: #286ca8; border-color: #286ca8; }
+  .ai-batch-actions .button[value$="Disable"] { background: #fff; border-color: #e3c6c6; color: #b44949; }
+  .ai-batch-actions .button[value$="Disable"]:hover { background: #fff1f1; border-color: #cb9999; }
+  .ai-batch-actions .button[value$="Preview"] { margin-right: auto; }
+  .ai-batch-section .button:focus-visible { outline: 3px solid #94bfe2; outline-offset: 3px; }
+  .ai-batch-messages {
+    background: #f4f8fc; border: 1px solid #d6e6f3; border-radius: 8px;
+    font-family: inherit; font-size: 13px; line-height: 1.8; margin: 0 0 22px;
+    max-height: 220px; overflow: auto; padding: 14px 16px; white-space: pre-wrap;
+  }
+  .ai-batch-messages--success { background: #eff9f3; border-color: #bfdfcd; color: #256443; }
+  .ai-batch-messages--error { background: #fff4f4; border-color: #e8c5c5; color: #a33b3b; }
   .ai-table-wrap { overflow-x: auto; }
-  .ai-preview-table { min-width: 920px; top: auto !important; }
+  .ai-preview-table { border-collapse: collapse; min-width: 1040px; top: auto !important; font-size: 13px; }
+  .ai-preview-table th { background: #f6f9fc; color: #66788a; font-weight: 500; padding: 14px 16px; }
+  .ai-preview-table td { padding: 14px 16px; border-bottom: 1px solid #edf1f5; }
   .ai-row-error { background: #fff5f5; }
   .ai-ok { color: #237343; font-weight: 600; }
-  .ai-error { color: #c0392b; }
+  .ai-error { color: #b44949; }
+  @media screen and (max-width: 1100px) {
+    .ai-batch-grid { gap: 14px; }
+    .ai-batch-card { padding: 16px; }
+    .ai-batch-section .button { padding-right: 12px; padding-left: 12px; }
+  }
   @media screen and (max-width: 800px) {
-    .ai-batch-header { align-items: stretch; flex-direction: column; }
+    .ai-batch-header { align-items: flex-start; flex-direction: column; gap: 16px; padding: 22px 18px; }
+    .ai-batch-section > .section__body { padding: 20px 18px; }
     .ai-batch-grid { grid-template-columns: 1fr; }
+    .ai-batch-section .section__title { font-size: 22px; }
+    .ai-batch-card p { margin-bottom: 18px; }
+  }
+  .ai-group-search { position: relative; }
+  .ai-batch-card .ai-group-search > input { padding-right: 30px; }
+  .ai-group-search::after {
+    border-right: 1.5px solid #66788a; border-bottom: 1.5px solid #66788a; content: "";
+    height: 6px; width: 6px; position: absolute; top: 16px; right: 14px;
+    transform: rotate(45deg); pointer-events: none;
+  }
+  .ai-group-options {
+    position: absolute; z-index: 30; top: calc(100% + 5px); left: 0; right: 0;
+    max-height: 230px; overflow-y: auto; background: #fff; border: 1px solid #ced9e3;
+    border-radius: 7px; box-shadow: 0 8px 24px rgba(36, 54, 75, .14); padding: 5px;
+  }
+  .ai-group-options[hidden] { display: none; }
+  .ai-group-option {
+    color: #24364b; cursor: pointer; font-size: 13px; line-height: 1.6;
+    padding: 9px 10px; border-radius: 4px; overflow-wrap: anywhere;
+  }
+  .ai-group-option[aria-selected="true"] { color: #286ca8; background: #edf5fc; }
+  .ai-group-option.is-active { background: #e4eff9; }
+  .ai-group-empty { color: #66788a; padding: 12px 10px; font-size: 13px; }
+  @media (prefers-reduced-motion: reduce) {
+    .ai-batch-section .button, .ai-batch-card input, .ai-batch-card select, .ai-batch-card textarea { transition: none; }
   }
 </style>
 <script>
   (function () {
+    function setupGroupSearch() {
+      document.querySelectorAll('select[data-group-search]').forEach(function (select, index) {
+        if (select.dataset.searchReady) return;
+        select.dataset.searchReady = 'true';
+        var options = Array.from(select.options).filter(function (option) { return option.value; });
+        var wrapper = document.createElement('div');
+        wrapper.className = 'ai-group-search';
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.placeholder = '输入小组名称搜索';
+        input.autocomplete = 'off';
+        input.setAttribute('role', 'combobox');
+        input.setAttribute('aria-label', '搜索并选择小组');
+        input.setAttribute('aria-autocomplete', 'list');
+        input.setAttribute('aria-expanded', 'false');
+        input.required = select.required;
+        var list = document.createElement('div');
+        list.className = 'ai-group-options';
+        list.id = 'ai-group-options-' + index;
+        list.setAttribute('role', 'listbox');
+        list.setAttribute('aria-label', '小组');
+        list.hidden = true;
+        input.setAttribute('aria-controls', list.id);
+        select.insertAdjacentElement('afterend', wrapper);
+        wrapper.appendChild(input);
+        wrapper.appendChild(list);
+        select.hidden = true;
+        select.required = false;
+        var filtered = [];
+        var active = -1;
+        function selectedText() {
+          return select.value ? select.options[select.selectedIndex].textContent.trim() : '';
+        }
+        function close() {
+          list.hidden = true;
+          input.setAttribute('aria-expanded', 'false');
+          input.removeAttribute('aria-activedescendant');
+          input.value = selectedText();
+        }
+        function highlight(next) {
+          active = next;
+          Array.from(list.children).forEach(function (node, i) {
+            node.classList.toggle('is-active', i === active);
+          });
+          if (active >= 0 && filtered.length) {
+            input.setAttribute('aria-activedescendant', list.children[active].id);
+            list.children[active].scrollIntoView({ block: 'nearest' });
+          } else input.removeAttribute('aria-activedescendant');
+        }
+        function choose(option) {
+          select.value = option.value;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+          close();
+        }
+        function render(query) {
+          filtered = options.filter(function (option) {
+            return option.textContent.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+          });
+          list.replaceChildren();
+          filtered.forEach(function (option, i) {
+            var item = document.createElement('div');
+            item.className = 'ai-group-option';
+            item.id = list.id + '-' + i;
+            item.setAttribute('role', 'option');
+            item.setAttribute('aria-selected', String(select.value === option.value));
+            item.textContent = option.textContent.trim();
+            item.addEventListener('mousedown', function (event) { event.preventDefault(); });
+            item.addEventListener('click', function () { choose(option); });
+            list.appendChild(item);
+          });
+          if (!filtered.length) {
+            var empty = document.createElement('div');
+            empty.className = 'ai-group-empty';
+            empty.setAttribute('role', 'status');
+            empty.textContent = options.length ? '没有匹配的小组' : '当前域暂无小组';
+            list.appendChild(empty);
+          }
+          list.hidden = false;
+          input.setAttribute('aria-expanded', 'true');
+          highlight(-1);
+        }
+        input.value = selectedText();
+        input.addEventListener('focus', function () { render(''); input.select(); });
+        input.addEventListener('click', function () { if (list.hidden) { render(''); input.select(); } });
+        input.addEventListener('input', function () {
+          select.value = '';
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+          render(input.value);
+        });
+        input.addEventListener('blur', close);
+        input.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape') { event.preventDefault(); close(); }
+          else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            if (list.hidden) render('');
+            if (filtered.length) highlight((active + (event.key === 'ArrowDown' ? 1 : -1) + filtered.length) % filtered.length);
+          } else if (event.key === 'Enter' && !list.hidden) {
+            event.preventDefault();
+            if (active >= 0) choose(filtered[active]);
+            else if (filtered.length === 1) choose(filtered[0]);
+          }
+        });
+        input.addEventListener('invalid', function () { input.focus(); });
+        select.form.addEventListener('submit', function (event) {
+          if (!select.value) {
+            event.preventDefault();
+            input.value = '';
+            input.focus();
+            input.setCustomValidity('请从下拉列表中选择小组');
+            input.reportValidity();
+            input.setCustomValidity('');
+          }
+        });
+      });
+    }
     function markAiTutorMenu() {
+      setupGroupSearch();
       var link = document.querySelector('#menu-item-ai_tutor_domain_manage > .menu__link');
       if (link) link.classList.add('active');
     }

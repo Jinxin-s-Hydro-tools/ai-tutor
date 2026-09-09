@@ -64,6 +64,18 @@
         <button class="rounded primary button" type="submit">保存接口配置</button>
       </div>
     </form>
+    <form method="post" class="ai-domain-switch">
+      <input type="hidden" name="csrfToken" value="{{ handler.csrfToken }}">
+      <input type="hidden" name="operation" value="toggleDomain">
+      <input type="hidden" name="enabled" value="{{ 'false' if domainAiEnabled else 'true' }}">
+      <div>
+        <strong>全域 AI 功能 <span class="ai-domain-state{% if not domainAiEnabled %} is-off{% endif %}">{% if domainAiEnabled %}已开启{% else %}已关闭{% endif %}</span></strong>
+        <p>{% if domainAiEnabled %}允许已获授权的用户使用 AI，关闭后全域暂停新的 AI 调用。{% else %}当前域已暂停 AI 调用，开启后按原有用户权限恢复使用。{% endif %}</p>
+      </div>
+      <button type="submit" class="rounded button{% if domainAiEnabled %} ai-domain-disable{% else %} primary{% endif %}">
+        {% if domainAiEnabled %}关闭全域 AI{% else %}开启全域 AI{% endif %}
+      </button>
+    </form>
   </div>
 </div>
 
@@ -78,7 +90,7 @@
     </div>
     <div class="ai-domain-actions">
       <a class="rounded button" href="{{ url('ai_tutor_domain_batch') }}">
-        <span class="icon icon-import"></span> 批量设置
+        <span class="icon icon-import"></span> 批量开启 / 设置
       </a>
       <a class="rounded button" href="{{ url('ai_tutor_domain_records') }}">
         <span class="icon icon-flag"></span> 用户使用记录
@@ -177,6 +189,16 @@
 </div>
 
 <style>
+  .ai-domain-switch { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin: 22px 0 0; padding-top: 20px; border-top: 1px solid #e1e8ef; }
+  .ai-domain-switch strong { color: #24364b; font-size: 14px; font-weight: 600; }
+  .ai-domain-switch p { margin: 7px 0 0; color: #66788a; font-size: 13px; line-height: 1.7; }
+  .ai-domain-switch .button { flex-shrink: 0; margin: 0; }
+  .ai-domain-state { color: #27724c; background: #eef8f2; border-radius: 4px; padding: 3px 8px; margin-left: 8px; font-size: 12px; }
+  .ai-domain-state.is-off { color: #a74747; background: #fff1f1; }
+  .ai-domain-switch .ai-domain-disable { color: #b44949; border: 1px solid #e3c6c6; background: #fff; }
+  .ai-domain-switch .ai-domain-disable:hover { background: #fff1f1; }
+  @media screen and (max-width: 600px) { .ai-domain-switch { align-items: flex-start; flex-direction: column; } .ai-domain-switch .button { align-self: flex-end; } }
+
   .ai-domain-intro .section__body { padding: 18px 20px; }
   .ai-domain-header {
     align-items: center; display: flex; gap: 12px; justify-content: space-between;

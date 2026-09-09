@@ -47,6 +47,7 @@ export interface AiDomainAccessDoc {
 }
 
 export interface AiDomainConfigDoc {
+    enabled?: boolean;
     _id: string;
     domainId: string;
     provider: string;

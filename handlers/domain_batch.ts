@@ -40,10 +40,17 @@ export class AiTutorDomainBatchHandler extends Handler {
             groupName: extra.groupName || '',
             groupAction: extra.groupAction || 'credit',
             groupAmount: extra.groupAmount ?? 1,
+            accessText: extra.accessText || '',
+            accessAction: extra.accessAction || 'enable',
+            accessGroupName: extra.accessGroupName || '',
+            accessSource: extra.accessSource || 'text',
             remark: extra.remark || '',
             messages: extra.messages || [],
+            messageType: extra.messageType || '',
             previewRows: extra.previewRows || [],
             previewType: extra.previewType || '',
+            previewTitle: extra.previewTitle || '预览结果',
+            previewSubtitle: extra.previewSubtitle || '确认导入前请检查无误。',
             canImport: !!extra.canImport,
             page_name: 'domain_ai_tutor_batch',
         };
@@ -193,6 +200,129 @@ export class AiTutorDomainBatchHandler extends Handler {
         return { rows, messages, canImport: rows.length > 0 };
     }
 
+    async resolveAccessUser(input: string) {
+        const UserModel = global.Hydro.model.user;
+        const trimmed = (input || '').trim();
+        if (!trimmed) return null;
+        if (/^\d+$/.test(trimmed)) return await UserModel.getById('system', Number(trimmed)).catch(() => null);
+        return await UserModel.getByUname('system', trimmed).catch(() => null);
+    }
+
+    async buildAccessRowsFromUids(
+        uids: number[], accessAction: string, sourceLabel = '批量开启', metaMap: Record<number, any> = {},
+    ) {
+        const DomainModel = global.Hydro.model.domain;
+        const UserModel = global.Hydro.model.user;
+        const enabled = accessAction !== 'disable';
+        const uniqueUids = Array.from(new Set(uids.filter((uid) => Number.isInteger(uid) && uid > 0)));
+        const users = uniqueUids.length ? await UserModel.getList(this.domain._id, uniqueUids) : {};
+        const accessDocs = uniqueUids.length
+            ? await this.ctx.db.collection(COLL_DOMAIN_ACCESS as any).find({
+                domainId: this.domain._id,
+                uid: { $in: uniqueUids } as any,
+            }).toArray()
+            : [];
+        const accessMap: Record<number, any> = {};
+        accessDocs.forEach((doc: any) => { accessMap[doc.uid] = doc; });
+
+        const rows: any[] = [];
+        const messages: string[] = [];
+        for (const uid of uniqueUids) {
+            const row: any = {
+                ok: true,
+                ...(metaMap[uid] || {}),
+                uid,
+                username: users[uid]?.uname || `uid=${uid}`,
+                domainId: this.domain._id,
+                accessAction,
+                accessBefore: !!accessMap[uid]?.enabled,
+                accessAfter: enabled,
+                sourceLabel,
+            };
+            const member = await DomainModel.getMultiUserInDomain(this.domain._id, { uid }).next();
+            if (!member) {
+                row.ok = false;
+                row.errors = [`用户不在当前域 "${this.domain._id}" 中`];
+            }
+            row.willChange = row.ok && row.accessBefore !== row.accessAfter;
+            rows.push(row);
+        }
+        messages.push(`可处理 ${rows.filter((row) => row.ok).length} 人，错误 ${rows.filter((row) => !row.ok).length} 人，将变更 ${rows.filter((row) => row.willChange).length} 人。`);
+        return { rows, messages, canImport: rows.length > 0 && rows.every((row) => row.ok) };
+    }
+
+    async buildAccessTextRows(accessText: string, accessAction: string) {
+        const rows: any[] = [];
+        const messages: string[] = [];
+        const uids: number[] = [];
+        const metaMap: Record<number, any> = {};
+        const seen = new Set<number>();
+        for (const [i, raw] of (accessText || '').split('\n').entries()) {
+            const input = splitImportLine(raw)[0] || raw.trim();
+            if (!input) continue;
+            const lineNum = i + 1;
+            const userDoc = await this.resolveAccessUser(input);
+            if (!userDoc) {
+                rows.push({
+                    ok: false,
+                    lineNum,
+                    username: input,
+                    domainId: this.domain._id,
+                    errors: [`用户 "${input}" 不存在`],
+                });
+                continue;
+            }
+            if (seen.has(userDoc._id)) continue;
+            seen.add(userDoc._id);
+            uids.push(userDoc._id);
+            metaMap[userDoc._id] = { lineNum };
+        }
+        const result = await this.buildAccessRowsFromUids(uids, accessAction, '文本名单', metaMap);
+        const allRows = [...rows, ...result.rows];
+        messages.push(...result.messages);
+        return { rows: allRows, messages, canImport: allRows.length > 0 && allRows.every((row) => row.ok) };
+    }
+
+    async buildAccessGroupRows(accessGroupName: string, accessAction: string) {
+        const UserModel = global.Hydro.model.user;
+        const groups = await UserModel.listGroup(this.domain._id);
+        const group = groups.find((item: any) => item.name === accessGroupName);
+        if (!group) return { rows: [], messages: [`小组 "${accessGroupName}" 不存在。`], canImport: false };
+        const uids = Array.isArray(group.uids) ? group.uids.filter((uid: any) => typeof uid === 'number') : [];
+        const result = await this.buildAccessRowsFromUids(uids, accessAction, `小组：${accessGroupName}`);
+        result.messages.unshift(`小组 "${accessGroupName}" 共 ${uids.length} 个用户。`);
+        return result;
+    }
+
+    async applyAccessRows(rows: any[], accessAction: string, remark: string, source: string) {
+        const enabled = accessAction !== 'disable';
+        const now = new Date();
+        const ops = rows
+            .filter((row) => row.ok && row.accessBefore !== enabled)
+            .map((row) => ({
+                updateOne: {
+                    filter: { domainId: this.domain._id, uid: row.uid },
+                    update: {
+                        $set: {
+                            enabled,
+                            updatedAt: now,
+                            updatedBy: this.user._id,
+                        },
+                    },
+                    upsert: true,
+                },
+            }));
+        if (ops.length) await this.ctx.db.collection(COLL_DOMAIN_ACCESS as any).bulkWrite(ops, { ordered: false });
+        await OplogModel.log(this, 'ai_tutor.batchAccess', {
+            source,
+            action: accessAction,
+            rows: rows.length,
+            changed: ops.length,
+            remark,
+        });
+        return { changed: ops.length };
+    }
+
     async applyRows(rows: any[], remark: string, source: string) {
         const now = new Date();
         const month = monthKey(now);
@@ -274,8 +404,11 @@ export class AiTutorDomainBatchHandler extends Handler {
             importText,
             remark,
             messages: result.messages,
+            messageType: 'info',
             previewRows: result.rows,
             previewType: 'text',
+            previewTitle: '预览结果',
+            previewSubtitle: '确认导入前请检查无误。',
             canImport: result.canImport,
         });
     }
@@ -291,8 +424,11 @@ export class AiTutorDomainBatchHandler extends Handler {
                 importText,
                 remark,
                 messages: ['存在错误，未导入。', ...result.messages],
+                messageType: 'error',
                 previewRows: result.rows,
                 previewType: 'text',
+                previewTitle: '导入失败',
+                previewSubtitle: '请修正错误后重新提交。',
                 canImport: false,
             });
             return;
@@ -303,8 +439,11 @@ export class AiTutorDomainBatchHandler extends Handler {
             importText,
             remark,
             messages: [`导入完成：积分变动 ${stats.changedCredit} 人，可用上限变动 ${stats.changedQuota} 人。`, ...result.messages],
+            messageType: 'success',
             previewRows: result.rows,
             previewType: 'text',
+            previewTitle: '导入结果',
+            previewSubtitle: '以下是本次已校验并导入的明细。',
             canImport: false,
         });
     }
@@ -321,8 +460,11 @@ export class AiTutorDomainBatchHandler extends Handler {
             groupAmount,
             remark,
             messages: result.messages,
+            messageType: 'info',
             previewRows: result.rows,
             previewType: 'group',
+            previewTitle: '预览结果',
+            previewSubtitle: '确认导入前请检查无误。',
             canImport: result.canImport,
         });
     }
@@ -340,8 +482,11 @@ export class AiTutorDomainBatchHandler extends Handler {
                 groupAmount,
                 remark,
                 messages: ['存在错误，未导入。', ...result.messages],
+                messageType: 'error',
                 previewRows: result.rows,
                 previewType: 'group',
+                previewTitle: '导入失败',
+                previewSubtitle: '请修正错误后重新提交。',
                 canImport: false,
             });
             return;
@@ -353,8 +498,157 @@ export class AiTutorDomainBatchHandler extends Handler {
             groupAmount,
             remark,
             messages: [`导入完成：积分变动 ${stats.changedCredit} 人，可用上限变动 ${stats.changedQuota} 人。`, ...result.messages],
+            messageType: 'success',
             previewRows: result.rows,
             previewType: 'group',
+            previewTitle: '导入结果',
+            previewSubtitle: '以下是本次已校验并导入的明细。',
+            canImport: false,
+        });
+    }
+
+    @param('accessText', Types.Content)
+    @param('accessAction', Types.Range(['enable', 'disable']))
+    @param('remark', Types.String, true)
+    async postAccessTextPreview(domainId: string, accessText: string, accessAction = 'enable', remark = '') {
+        const result = await this.buildAccessTextRows(accessText, accessAction);
+        await this.renderPage({
+            accessText,
+            accessAction,
+            accessSource: 'text',
+            remark,
+            messages: result.messages,
+            messageType: 'info',
+            previewRows: result.rows,
+            previewType: 'accessText',
+            previewTitle: '预览结果',
+            previewSubtitle: '确认执行前请检查无误。',
+            canImport: result.canImport,
+        });
+    }
+
+    @param('accessText', Types.Content)
+    @param('accessAction', Types.Range(['enable', 'disable']))
+    @param('remark', Types.String, true)
+    async postAccessTextImport(domainId: string, accessText: string, accessAction = 'enable', remark = '') {
+        await this.executeAccessTextImport(accessText, accessAction, remark);
+    }
+
+    @param('accessText', Types.Content)
+    @param('remark', Types.String, true)
+    async postAccessTextEnable(domainId: string, accessText: string, remark = '') {
+        await this.executeAccessTextImport(accessText, 'enable', remark);
+    }
+
+    @param('accessText', Types.Content)
+    @param('remark', Types.String, true)
+    async postAccessTextDisable(domainId: string, accessText: string, remark = '') {
+        await this.executeAccessTextImport(accessText, 'disable', remark);
+    }
+
+    async executeAccessTextImport(accessText: string, accessAction: string, remark: string) {
+        const result = await this.buildAccessTextRows(accessText, accessAction);
+        if (!result.canImport) {
+            await this.renderPage({
+                accessText,
+                accessAction,
+                accessSource: 'text',
+                remark,
+                messages: ['存在错误，未执行。', ...result.messages],
+                messageType: 'error',
+                previewRows: result.rows,
+                previewType: 'accessText',
+                previewTitle: '执行失败',
+                previewSubtitle: '请修正错误后重新提交。',
+                canImport: false,
+            });
+            return;
+        }
+        const stats = await this.applyAccessRows(result.rows, accessAction, (remark || '').trim(), 'access:text');
+        await this.renderPage({
+            accessText,
+            accessAction,
+            accessSource: 'text',
+            remark,
+            messages: [`批量${accessAction === 'disable' ? '关闭' : '开启'}完成：状态变更 ${stats.changed} 人。`, ...result.messages],
+            messageType: 'success',
+            previewRows: result.rows,
+            previewType: 'accessText',
+            previewTitle: '执行结果',
+            previewSubtitle: '以下是本次已校验并执行的学生状态明细。',
+            canImport: false,
+        });
+    }
+
+    @param('accessGroupName', Types.String)
+    @param('accessAction', Types.Range(['enable', 'disable']))
+    @param('remark', Types.String, true)
+    async postAccessGroupPreview(domainId: string, accessGroupName: string, accessAction = 'enable', remark = '') {
+        const result = await this.buildAccessGroupRows(accessGroupName, accessAction);
+        await this.renderPage({
+            accessGroupName,
+            accessAction,
+            accessSource: 'group',
+            remark,
+            messages: result.messages,
+            messageType: 'info',
+            previewRows: result.rows,
+            previewType: 'accessGroup',
+            previewTitle: '预览结果',
+            previewSubtitle: '确认执行前请检查无误。',
+            canImport: result.canImport,
+        });
+    }
+
+    @param('accessGroupName', Types.String)
+    @param('accessAction', Types.Range(['enable', 'disable']))
+    @param('remark', Types.String, true)
+    async postAccessGroupImport(domainId: string, accessGroupName: string, accessAction = 'enable', remark = '') {
+        await this.executeAccessGroupImport(accessGroupName, accessAction, remark);
+    }
+
+    @param('accessGroupName', Types.String)
+    @param('remark', Types.String, true)
+    async postAccessGroupEnable(domainId: string, accessGroupName: string, remark = '') {
+        await this.executeAccessGroupImport(accessGroupName, 'enable', remark);
+    }
+
+    @param('accessGroupName', Types.String)
+    @param('remark', Types.String, true)
+    async postAccessGroupDisable(domainId: string, accessGroupName: string, remark = '') {
+        await this.executeAccessGroupImport(accessGroupName, 'disable', remark);
+    }
+
+    async executeAccessGroupImport(accessGroupName: string, accessAction: string, remark: string) {
+        const result = await this.buildAccessGroupRows(accessGroupName, accessAction);
+        if (!result.canImport) {
+            await this.renderPage({
+                accessGroupName,
+                accessAction,
+                accessSource: 'group',
+                remark,
+                messages: ['存在错误，未执行。', ...result.messages],
+                messageType: 'error',
+                previewRows: result.rows,
+                previewType: 'accessGroup',
+                previewTitle: '执行失败',
+                previewSubtitle: '请修正错误后重新提交。',
+                canImport: false,
+            });
+            return;
+        }
+        const stats = await this.applyAccessRows(result.rows, accessAction, (remark || '').trim(), `access:group:${accessGroupName}`);
+        await this.renderPage({
+            accessGroupName,
+            accessAction,
+            accessSource: 'group',
+            remark,
+            messages: [`批量${accessAction === 'disable' ? '关闭' : '开启'}完成：状态变更 ${stats.changed} 人。`, ...result.messages],
+            messageType: 'success',
+            previewRows: result.rows,
+            previewType: 'accessGroup',
+            previewTitle: '执行结果',
+            previewSubtitle: '以下是本次已校验并执行的小组状态明细。',
             canImport: false,
         });
     }

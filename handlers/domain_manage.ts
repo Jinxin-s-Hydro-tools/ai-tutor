@@ -16,7 +16,7 @@ import {
 import { AiAnalysisDoc, AiDomainAccessDoc } from '../types';
 import {
     buildUserPrompt, cfg, cfgNumber, creditId, creditQuery, escapeRegex, isObjectiveProblem, looksInterruptedReply,
-    dailyCheckinCredit, getDomainAiConfig, monthKey, monthlyQuotaBonus, monthlyQuotaCap, parseIntegerCell,
+    dailyCheckinCredit, getDomainAiConfig, isDomainAiEnabled, monthKey, monthlyQuotaBonus, monthlyQuotaCap, parseIntegerCell,
     resolveAiTutorDomain, resolveProvider, splitImportLine,
 } from '../utils';
 
@@ -138,6 +138,7 @@ export class AiTutorDomainManageHandler extends Handler {
             month,
             baseCap,
             domainAiConfig: domainAiConfig || {},
+            domainAiEnabled: isDomainAiEnabled(domainAiConfig),
             providerRange: PROVIDER_RANGE,
             providerLabel: PROVIDERS[domainAiConfig?.provider || 'deepseek-v4-flash']?.label || '',
             apiKeyConfigured: !!domainAiConfig?.apiKey,
@@ -215,6 +216,20 @@ export class AiTutorDomainManageHandler extends Handler {
                 apiKeyChanged: !!apiKey || !!clearApiKey,
             }),
         ]);
+        this.redirectToList();
+    }
+
+    @param('enabled', Types.Boolean)
+    async postToggleDomain(domainId: string, enabled: boolean) {
+        await this.ctx.db.collection(COLL_DOMAIN_CONFIG as any).updateOne(
+            { _id: this.domain._id },
+            {
+                $set: { domainId: this.domain._id, enabled, updatedAt: new Date(), updatedBy: this.user._id },
+                $setOnInsert: { _id: this.domain._id },
+            },
+            { upsert: true },
+        );
+        await OplogModel.log(this, 'ai_tutor.toggleDomain', { domainId: this.domain._id, enabled });
         this.redirectToList();
     }
 

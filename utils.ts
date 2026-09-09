@@ -1,4 +1,4 @@
-import { Context, moment, SystemModel } from 'hydrooj';
+import { Context, ForbiddenError, moment, SystemModel } from 'hydrooj';
 
 import { COLL_DOMAIN_CONFIG, DAILY_CHECKIN_CREDIT, PROVIDERS } from './constants';
 import { AiDomainAccessDoc, AiDomainConfigDoc } from './types';
@@ -46,6 +46,11 @@ export async function getDomainAiConfig(ctx: Context, domainId: string): Promise
     return ctx.db.collection(COLL_DOMAIN_CONFIG as any).findOne({ _id: domainId }) as Promise<AiDomainConfigDoc | null>;
 }
 
+// 未设置总开关的已有域继续保持可用。
+export function isDomainAiEnabled(config: AiDomainConfigDoc | null | undefined) {
+    return config?.enabled !== false;
+}
+
 export function dailyCheckinCredit(config: AiDomainConfigDoc | null | undefined) {
     const amount = Math.trunc(Number(config?.dailyCheckinCredit ?? DAILY_CHECKIN_CREDIT));
     return Number.isSafeInteger(amount) && amount > 0 ? amount : DAILY_CHECKIN_CREDIT;
@@ -58,6 +63,7 @@ export async function resolveProvider(ctx: Context, domainId: string): Promise<{
     providerKey: string;
 }> {
     const config = await getDomainAiConfig(ctx, domainId);
+    if (!isDomainAiEnabled(config)) throw new ForbiddenError('当前域已关闭 AI 功能，请联系域管理员开启。');
     const choice = config?.provider || 'deepseek-v4-flash';
     const preset = PROVIDERS[choice] || PROVIDERS['deepseek-v4-flash'];
 
