@@ -713,9 +713,36 @@ export class AiTutorProctorHomeworkEntryHandler extends Handler {
     }
 }
 
+const proctorRateBuckets = new Map<string, number[]>();
+setInterval(() => {
+    const cutoff = Date.now() - 15_000;
+    for (const [k, arr] of proctorRateBuckets.entries()) {
+        const kept = arr.filter((t) => t > cutoff);
+        if (kept.length) proctorRateBuckets.set(k, kept);
+        else proctorRateBuckets.delete(k);
+    }
+}, 60_000).unref();
+
 export class AiTutorProctorEventHandler extends Handler {
     async post(domainId: string) {
         this.checkPriv(PRIV.PRIV_USER_PROFILE);
+        const effectiveDomainId = this.domain._id || domainId;
+        const rateKey = `${effectiveDomainId}:${this.user._id}`;
+        const now = Date.now();
+        const recent = (proctorRateBuckets.get(rateKey) || []).filter((t) => now - t < 10_000);
+        if (recent.length >= 12) {
+            this.response.body = { ok: true, throttled: true };
+            return;
+        }
+        recent.push(now);
+        proctorRateBuckets.set(rateKey, recent);
+
+        const dcfg = await this.ctx.db.collection('ai.domain_config' as any).findOne({ _id: effectiveDomainId });
+        if (dcfg && (dcfg.enabled === false || dcfg.proctorEnabled === false)) {
+            this.response.body = { ok: true, skipped: true };
+            return;
+        }
+
         const body = this.request.body || {};
         const tidText = String(body.tid || '').trim();
         const type = String(body.type || '').trim();
@@ -748,7 +775,7 @@ export class AiTutorProctorEventHandler extends Handler {
             pid,
             type,
             ts: body.ts,
-            text: typeof body.text === 'string' ? body.text : '',
+            text: typeof body.text === 'string' ? body.text.slice(0, 8 * 1024) : '',
             lines: Number(body.lines || 0),
             length: Number(body.length || 0),
             count: Number(body.count || 0),

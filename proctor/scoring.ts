@@ -54,28 +54,36 @@ function largestPaste(session: any, includeInferred = false) {
         .sort((a: any, b: any) => Number(b?.lines || 0) - Number(a?.lines || 0))[0];
 }
 
-function levenshteinBounded(a = '', b = '', limit = 20000) {
-    if (a.length > limit) a = a.slice(0, limit);
-    if (b.length > limit) b = b.slice(0, limit);
-    const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-    const curr = new Array(b.length + 1);
-    for (let i = 1; i <= a.length; i++) {
-        curr[0] = i;
-        for (let j = 1; j <= b.length; j++) {
-            curr[j] = Math.min(
-                prev[j] + 1,
-                curr[j - 1] + 1,
-                prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
-            );
-        }
-        for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+// O(N) 3-gram Jaccard similarity replaces O(N*M) Levenshtein to prevent event-loop blocking
+function toNgrams(text = '', n = 3, maxLen = 2000): Set<string> {
+    const clean = String(text || '').slice(0, maxLen).replace(/\s+/g, ' ').trim();
+    const set = new Set<string>();
+    if (!clean) return set;
+    if (clean.length <= n) {
+        set.add(clean);
+        return set;
     }
-    return prev[b.length];
+    for (let i = 0; i <= clean.length - n; i++) {
+        set.add(clean.slice(i, i + n));
+    }
+    return set;
 }
 
-function textSimilarity(a = '', b = '') {
-    const maxLen = Math.max(a.length, b.length, 1);
-    return 1 - (levenshteinBounded(a, b) / maxLen);
+function textSimilarity(a = '', b = ''): number {
+    if (!a && !b) return 1;
+    if (!a || !b) return 0;
+    const maxLen = Math.max(a.length, b.length);
+    const minLen = Math.min(a.length, b.length);
+    if (maxLen > 200 && minLen / maxLen < 0.2) return minLen / maxLen;
+    const sa = toNgrams(a);
+    const sb = toNgrams(b);
+    let inter = 0;
+    const [small, big] = sa.size <= sb.size ? [sa, sb] : [sb, sa];
+    for (const gram of small) {
+        if (big.has(gram)) inter++;
+    }
+    const union = sa.size + sb.size - inter;
+    return union > 0 ? inter / union : 1;
 }
 
 function scoreCodingRate(session: any): EvidenceItem {
@@ -267,7 +275,8 @@ function scoreNoPostPasteEdit(session: any): EvidenceItem {
 function scoreMultiplePastes(session: any): EvidenceItem {
     const pastes = [...(session?.pastes || [])]
         .filter((paste: any) => !paste?.inferredFromSubmission)
-        .sort((a: any, b: any) => Number(a?.ts || 0) - Number(b?.ts || 0));
+        .sort((a: any, b: any) => Number(a?.ts || 0) - Number(b?.ts || 0))
+        .slice(-20);
     let majorReplaces = 0;
     const pairs: any[] = [];
     for (let i = 0; i < pastes.length - 1; i++) {

@@ -81,16 +81,26 @@ function startCollector() {
     send({ type: 'leave' }, true);
   });
 
+  const MAX_CLIENT_PASTE = 8 * 1024;
+  let lastPasteAt = 0;
+  let lastPasteSig = '';
+
   document.addEventListener('paste', (event) => {
     if (!isEditorTarget(event.target)) return;
-    const text = event.clipboardData?.getData('text') || '';
-    if (!text) return;
+    const raw = event.clipboardData?.getData('text') || '';
+    if (!raw) return;
+    const now = Date.now();
+    const safeText = raw.slice(0, MAX_CLIENT_PASTE);
+    const sig = `${raw.length}:${safeText.slice(0, 128)}`;
+    if (now - lastPasteAt < 1500 && sig === lastPasteSig) return;
+    lastPasteAt = now;
+    lastPasteSig = sig;
     send({
       type: 'paste',
-      text,
-      length: text.length,
-      lines: effectiveLines(text),
-      truncated: text.length > 64 * 1024,
+      text: safeText,
+      length: raw.length,
+      lines: effectiveLines(safeText),
+      truncated: raw.length > MAX_CLIENT_PASTE,
     });
   }, true);
 

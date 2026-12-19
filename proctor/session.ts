@@ -5,7 +5,9 @@ import { effectiveCodeLines, extractStyleFingerprint, StyleFingerprint } from '.
 import { computeProctorScore } from './scoring';
 
 const STATUS_ACCEPTED = 1;
-const MAX_PASTE_TEXT = 64 * 1024;
+const MAX_PASTE_TEXT = 8 * 1024;
+const MAX_PASTE_RECORDS = 30;
+const MAX_AWAY_RECORDS = 60;
 
 function asDate(value: any) {
     const date = value ? new Date(value) : new Date();
@@ -189,7 +191,18 @@ export async function processProctorEvent(ctx: Context, payload: {
             activeSinceSessionStart: Number(session.tInProblemActive || 0),
             fingerprint: extractStyleFingerprint(text),
         };
+        const lastPaste = session.pastes[session.pastes.length - 1];
+        if (
+            lastPaste
+            && lastPaste.text === text
+            && Math.abs(ts.getTime() - asDate(lastPaste.ts).getTime()) < 2000
+        ) {
+            return session;
+        }
         session.pastes.push(paste);
+        if (session.pastes.length > MAX_PASTE_RECORDS) {
+            session.pastes = session.pastes.slice(-MAX_PASTE_RECORDS);
+        }
         session.lastPasteAt = ts;
         session.keystrokesSinceLastPaste = 0;
     } else if (type === 'submit') {
@@ -224,6 +237,31 @@ export async function processProctorEvent(ctx: Context, payload: {
             rid: payload.rid,
         },
     } as any);
+    const lastComputedMs = session.score?.computedAt
+        ? asDate(session.score.computedAt).getTime()
+        : 0;
+    const shouldRecompute = type === 'submit'
+        || (type === 'paste' && Math.abs(ts.getTime() - lastComputedMs) >= 5000);
+    if (!shouldRecompute) {
+        await ctx.db.collection(COLL_PROCTOR_SESSION as any).updateOne(
+            { _id: session._id },
+            {
+                $set: {
+                    lastEventAt: session.lastEventAt,
+                    tInProblemActive: session.tInProblemActive || 0,
+                    tAwayTotal: session.tAwayTotal || 0,
+                    awayPeriods: (session.awayPeriods || []).slice(-MAX_AWAY_RECORDS),
+                    pastes: (session.pastes || []).slice(-MAX_PASTE_RECORDS),
+                    currentAwayStart: session.currentAwayStart || null,
+                    lastActiveAt: session.lastActiveAt || null,
+                    lastReturnAt: session.lastReturnAt || null,
+                    lastPasteAt: session.lastPasteAt || null,
+                    keystrokesSinceLastPaste: session.keystrokesSinceLastPaste || 0,
+                },
+            },
+        );
+        return session;
+    }
     return await saveAndScore(ctx, session);
 }
 
