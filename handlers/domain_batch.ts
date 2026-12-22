@@ -30,11 +30,27 @@ export class AiTutorDomainBatchHandler extends Handler {
 
     async renderPage(extra: any = {}) {
         const UserModel = global.Hydro.model.user;
-        const groups = await UserModel.listGroup(this.domain._id);
+        const DomainModel = global.Hydro.model.domain;
+        const [groups, memberDocs] = await Promise.all([
+            UserModel.listGroup(this.domain._id),
+            DomainModel.getMultiUserInDomain(this.domain._id, { uid: { $gt: 0 } }).project({ uid: 1 }).toArray(),
+        ]);
+        const domainMemberUids = memberDocs
+            .map((doc: any) => doc.uid)
+            .filter((uid: any) => Number.isInteger(uid) && uid > 0);
+        const domainEnabledCount = domainMemberUids.length
+            ? await this.ctx.db.collection(COLL_DOMAIN_ACCESS as any).countDocuments({
+                domainId: this.domain._id,
+                uid: { $in: domainMemberUids } as any,
+                enabled: true,
+            })
+            : 0;
         this.response.template = 'ai_tutor_domain_batch.html';
         this.response.body = {
             domain: this.domain,
             groups,
+            domainMemberCount: domainMemberUids.length,
+            domainEnabledCount,
             textMode: extra.textMode || 'both',
             importText: extra.importText || '',
             groupName: extra.groupName || '',
@@ -224,6 +240,10 @@ export class AiTutorDomainBatchHandler extends Handler {
             : [];
         const accessMap: Record<number, any> = {};
         accessDocs.forEach((doc: any) => { accessMap[doc.uid] = doc; });
+        const memberDocs = uniqueUids.length
+            ? await DomainModel.getMultiUserInDomain(this.domain._id, { uid: { $in: uniqueUids } }).project({ uid: 1 }).toArray()
+            : [];
+        const memberUidSet = new Set<number>(memberDocs.map((doc: any) => doc.uid));
 
         const rows: any[] = [];
         const messages: string[] = [];
@@ -239,8 +259,7 @@ export class AiTutorDomainBatchHandler extends Handler {
                 accessAfter: enabled,
                 sourceLabel,
             };
-            const member = await DomainModel.getMultiUserInDomain(this.domain._id, { uid }).next();
-            if (!member) {
+            if (!memberUidSet.has(uid)) {
                 row.ok = false;
                 row.errors = [`用户不在当前域 "${this.domain._id}" 中`];
             }
@@ -291,6 +310,23 @@ export class AiTutorDomainBatchHandler extends Handler {
         const uids = Array.isArray(group.uids) ? group.uids.filter((uid: any) => typeof uid === 'number') : [];
         const result = await this.buildAccessRowsFromUids(uids, accessAction, `小组：${accessGroupName}`);
         result.messages.unshift(`小组 "${accessGroupName}" 共 ${uids.length} 个用户。`);
+        return result;
+    }
+
+    async buildAccessDomainAllRows(accessAction: string) {
+        const DomainModel = global.Hydro.model.domain;
+        const memberDocs = await DomainModel.getMultiUserInDomain(this.domain._id, { uid: { $gt: 0 } })
+            .project({ uid: 1 })
+            .sort({ uid: 1 })
+            .toArray();
+        const uids = memberDocs
+            .map((doc: any) => doc.uid)
+            .filter((uid: any) => Number.isInteger(uid) && uid > 0);
+        if (!uids.length) {
+            return { rows: [], messages: [`当前域 "${this.domain.name || this.domain._id}" 暂无用户。`], canImport: false };
+        }
+        const result = await this.buildAccessRowsFromUids(uids, accessAction, '本域全部用户');
+        result.messages.unshift(`当前域 "${this.domain.name || this.domain._id}" 共 ${uids.length} 个用户。`);
         return result;
     }
 
@@ -649,6 +685,72 @@ export class AiTutorDomainBatchHandler extends Handler {
             previewType: 'accessGroup',
             previewTitle: '执行结果',
             previewSubtitle: '以下是本次已校验并执行的小组状态明细。',
+            canImport: false,
+        });
+    }
+
+    @param('remark', Types.String, true)
+    async postAccessDomainEnable(domainId: string, remark = '') {
+        await this.executeAccessDomainAll('enable', remark);
+    }
+
+    @param('remark', Types.String, true)
+    async postAccessDomainDisable(domainId: string, remark = '') {
+        await this.executeAccessDomainAll('disable', remark);
+    }
+
+    async executeAccessDomainAll(accessAction: string, remark: string) {
+        const result = await this.buildAccessDomainAllRows(accessAction);
+        const isDisable = accessAction === 'disable';
+        const effectiveRemark = (remark || '').trim() || (isDisable ? '本域所有用户统一关闭' : '本域所有用户统一开放');
+        if (!result.rows.length) {
+            let extraClosed = 0;
+            if (isDisable) {
+                const cleanup = await this.ctx.db.collection(COLL_DOMAIN_ACCESS as any).updateMany(
+                    { domainId: this.domain._id, enabled: true },
+                    { $set: { enabled: false, updatedAt: new Date(), updatedBy: this.user._id } },
+                );
+                extraClosed = cleanup.modifiedCount || 0;
+            }
+            await this.renderPage({
+                accessAction,
+                accessSource: 'domain',
+                remark,
+                messages: extraClosed
+                    ? [`本域所有用户关闭完成：额外关闭历史残留开启记录 ${extraClosed} 条。`, ...result.messages]
+                    : result.messages,
+                messageType: extraClosed ? 'success' : 'info',
+                previewRows: [],
+                previewType: 'accessDomain',
+                canImport: false,
+            });
+            return;
+        }
+        const stats = await this.applyAccessRows(result.rows, accessAction, effectiveRemark, 'access:domain:all');
+        let extraClosed = 0;
+        if (isDisable) {
+            const cleanup = await this.ctx.db.collection(COLL_DOMAIN_ACCESS as any).updateMany(
+                { domainId: this.domain._id, enabled: true },
+                { $set: { enabled: false, updatedAt: new Date(), updatedBy: this.user._id } },
+            );
+            extraClosed = cleanup.modifiedCount || 0;
+        }
+        const maxPreview = 500;
+        const truncated = result.rows.length > maxPreview;
+        const changedTotal = stats.changed + extraClosed;
+        const summaryMsg = `本域所有用户${isDisable ? '关闭' : '开放'}完成：状态变更 ${changedTotal} 人。`;
+        await this.renderPage({
+            accessAction,
+            accessSource: 'domain',
+            remark,
+            messages: [summaryMsg, ...result.messages],
+            messageType: 'success',
+            previewRows: truncated ? result.rows.slice(0, maxPreview) : result.rows,
+            previewType: 'accessDomain',
+            previewTitle: '执行结果',
+            previewSubtitle: truncated
+                ? `以下是本次本域全部用户的状态明细（共 ${result.rows.length} 人，仅展示前 ${maxPreview} 行，全部用户均已处理）。`
+                : '以下是本次本域全部用户的状态明细。',
             canImport: false,
         });
     }

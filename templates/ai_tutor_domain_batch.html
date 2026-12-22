@@ -13,7 +13,27 @@
       <pre class="ai-batch-messages{% if messageType %} ai-batch-messages--{{ messageType }}{% endif %}">{% for message in messages %}{{ message }}
 {% endfor %}</pre>
     {% endif %}
-    <div class="ai-batch-group-heading"><h2>功能权限</h2><p>按用户名单或小组，统一开启或关闭 AI 功能。</p></div>
+    <div class="ai-batch-group-heading ai-batch-group-heading--with-actions">
+      <div>
+        <h2>功能权限</h2>
+        <p>按用户名单、小组或本域全部用户，统一开启或关闭 AI 功能（当前域共 {{ domainMemberCount }} 人，已开启 {{ domainEnabledCount }} 人）。</p>
+      </div>
+      <form method="post" class="ai-domain-all-actions">
+        <input type="hidden" name="csrfToken" value="{{ handler.csrfToken }}">
+        <button class="primary button" type="submit" name="operation" value="accessDomainEnable"
+                title="将当前域内所有用户的 AI 功能权限统一设为开启"
+                {% if not domainMemberCount %}disabled{% endif %}
+                onclick="return confirm('确认将当前域全部 {{ domainMemberCount }} 名用户的 AI 功能统一开放吗？');">
+          本域所有用户开放
+        </button>
+        <button class="button" type="submit" name="operation" value="accessDomainDisable"
+                title="将当前域内所有用户的 AI 功能权限统一设为关闭"
+                {% if not domainMemberCount and not domainEnabledCount %}disabled{% endif %}
+                onclick="return confirm('确认将当前域全部 {{ domainMemberCount }} 名用户的 AI 功能统一关闭吗？');">
+          本域所有用户关闭
+        </button>
+      </form>
+    </div>
     <div class="ai-batch-grid ai-access-grid">
       <form method="post" class="ai-batch-card ai-batch-card--primary">
         <input type="hidden" name="csrfToken" value="{{ handler.csrfToken }}">
@@ -244,6 +264,11 @@
   }
   .ai-batch-subtitle { color: var(--ai-muted); display: block; font-size: 13px; line-height: 1.7; margin-top: 7px; overflow-wrap: anywhere; }
   .ai-batch-group-heading { margin-bottom: 18px; }
+  .ai-batch-group-heading--with-actions {
+    align-items: center; display: flex; flex-wrap: wrap; gap: 14px 20px; justify-content: space-between;
+  }
+  .ai-batch-group-heading--with-actions > div { min-width: 0; }
+  .ai-domain-all-actions { align-items: center; display: flex; flex-shrink: 0; flex-wrap: wrap; gap: 8px; margin: 0; }
   .ai-batch-group-heading h2 { color: var(--ai-text); font-size: 17px; font-weight: 600; line-height: 1.5; margin: 0 0 5px; }
   .ai-batch-group-heading p { color: var(--ai-muted); font-size: 13px; line-height: 1.7; margin: 0; }
   .ai-batch-group-heading--spaced { border-top: 1px solid #e8eef4; margin-top: 30px; padding-top: 26px; }
@@ -285,8 +310,11 @@
   .ai-batch-section .button:hover { background: #edf4fa; border-color: #a8c3d9; }
   .ai-batch-section .button.primary { background: var(--ai-blue); border-color: var(--ai-blue); color: #fff; }
   .ai-batch-section .button.primary:hover { background: #286ca8; border-color: #286ca8; }
-  .ai-batch-actions .button[value$="Disable"] { background: #fff; border-color: #e3c6c6; color: #b44949; }
-  .ai-batch-actions .button[value$="Disable"]:hover { background: #fff1f1; border-color: #cb9999; }
+  .ai-batch-actions .button[value$="Disable"],
+  .ai-domain-all-actions .button[value$="Disable"] { background: #fff; border-color: #e3c6c6; color: #b44949; }
+  .ai-batch-actions .button[value$="Disable"]:hover,
+  .ai-domain-all-actions .button[value$="Disable"]:hover { background: #fff1f1; border-color: #cb9999; }
+  .ai-batch-section .button:disabled { cursor: not-allowed; opacity: .55; }
   .ai-batch-actions .button[value$="Preview"] { margin-right: auto; }
   .ai-batch-section .button:focus-visible { outline: 3px solid #94bfe2; outline-offset: 3px; }
   .ai-batch-messages {
