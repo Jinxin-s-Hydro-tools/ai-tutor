@@ -129,6 +129,61 @@ export async function resolveAiTutorDomain(ctx: Context, input: string) {
     return ctx.db.collection('domain').findOne({ name: trimmed });
 }
 
+export function formatHydroMessage(msg: any): string {
+    if (msg === null || msg === undefined) return '';
+    if (typeof msg === 'string') return msg.trim();
+    if (typeof msg === 'object') {
+        if (typeof msg.message === 'string') {
+            let text = msg.message;
+            if (Array.isArray(msg.params)) {
+                text = text.replace(/\{(\d+)\}/g, (match: string, idx: string) => {
+                    const i = Number(idx);
+                    return i >= 0 && i < msg.params.length ? String(msg.params[i] ?? '') : match;
+                });
+                let paramIndex = 0;
+                text = text.replace(/%[sdf]/g, (match: string) => (
+                    paramIndex < msg.params.length ? String(msg.params[paramIndex++] ?? '') : match
+                ));
+            }
+            return text.trim();
+        }
+        try {
+            return JSON.stringify(msg);
+        } catch {
+            return '';
+        }
+    }
+    return String(msg).trim();
+}
+
+export function extractProblemContent(raw: any): string {
+    if (!raw) return '';
+    const pickLang = (obj: Record<string, any>) => {
+        for (const key of ['zh', 'zh_CN', 'zh-CN', 'en', 'en_US']) {
+            if (typeof obj[key] === 'string' && obj[key].trim()) return obj[key];
+        }
+        for (const val of Object.values(obj)) {
+            if (typeof val === 'string' && val.trim()) return val;
+        }
+        return '';
+    };
+    if (typeof raw === 'object' && !Array.isArray(raw)) {
+        return pickLang(raw);
+    }
+    const str = String(raw);
+    const trimmed = str.trim();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                const picked = pickLang(parsed);
+                if (picked) return picked;
+            }
+        } catch { /* plain text starting with brace */ }
+    }
+    return str;
+}
+
 export function buildUserPrompt(
     pdoc: any,
     rdoc: any,
@@ -137,14 +192,41 @@ export function buildUserPrompt(
     questionFocusLabel = '',
     studentNote = '',
 ): string {
+    const statusTexts = (global as any).Hydro?.model?.builtin?.STATUS_TEXTS || {};
     const failed = (rdoc.testCases || [])
         .filter((tc: any) => tc.status && tc.status !== 1) // 1 = STATUS_ACCEPTED
         .slice(0, 3)
-        .map((tc: any, i: number) => `  · 第 ${i + 1} 个失败点：${tc.message || ''}`.trim())
+        .map((tc: any, i: number) => {
+            const tcStatus = statusTexts[tc.status] || '';
+            const metrics: string[] = [];
+            if (typeof tc.time === 'number' && Number.isFinite(tc.time)) {
+                metrics.push(`${Math.round(tc.time)}ms`);
+            }
+            if (typeof tc.memory === 'number' && Number.isFinite(tc.memory) && tc.memory > 0) {
+                metrics.push(`${(tc.memory / 1024).toFixed(1)}MiB`);
+            }
+            const meta = [tcStatus, metrics.length ? metrics.join(' / ') : ''].filter(Boolean).join('，');
+            const detail = truncate(formatHydroMessage(tc.message), 300);
+            const parts = [meta ? `（${meta}）` : '', detail].filter(Boolean).join(' ');
+            return `  · 第 ${i + 1} 个失败点${parts ? `：${parts}` : ''}`;
+        })
         .join('\n');
+
+    const compilerText = (rdoc.compilerTexts || [])
+        .map((item: any) => formatHydroMessage(item))
+        .filter(Boolean)
+        .join('\n')
+        .trim();
+
+    const judgeText = (rdoc.judgeTexts || [])
+        .map((item: any) => formatHydroMessage(item))
+        .filter((text: string) => text && !/^syncing testdata/i.test(text))
+        .join('\n')
+        .trim();
 
     const maxProblem = cfgNumber('maxProblemChars', 4000);
     const maxCode = cfgNumber('maxCodeChars', 3000);
+    const problemContent = extractProblemContent(pdoc.content);
 
     const questionContext = questionFocusLabel && studentNote
         ? `## 我这次遇到的卡点
@@ -156,10 +238,24 @@ export function buildUserPrompt(
 `
         : '';
 
+    const resultLines = [
+        `- 状态：${statusText}`,
+        `- 得分：${typeof rdoc.score === 'number' ? rdoc.score : '未知'}`,
+    ];
+    if (compilerText) {
+        resultLines.push(`- 编译信息：\n\`\`\`\n${truncate(compilerText, 1200)}\n\`\`\``);
+    }
+    if (judgeText) {
+        resultLines.push(`- 评测提示：${truncate(judgeText, 400)}`);
+    }
+    if (failed) {
+        resultLines.push(`- 失败的测试点（最多展示 3 个）：\n${failed}`);
+    }
+
     return `${questionContext}## 题目
 # ${pdoc.title || ''}
 
-${truncate(pdoc.content || '', maxProblem)}
+${truncate(problemContent, maxProblem)}
 
 ## 我的代码（${langDisplay}）
 
@@ -168,7 +264,5 @@ ${truncate(rdoc.code || '', maxCode)}
 \`\`\`
 
 ## 评测结果
-- 状态：${statusText}
-- 得分：${typeof rdoc.score === 'number' ? rdoc.score : '未知'}
-${failed ? `- 失败的测试点（最多展示 3 个）：\n${failed}` : ''}`;
+${resultLines.join('\n')}`;
 }

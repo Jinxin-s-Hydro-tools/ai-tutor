@@ -1,7 +1,7 @@
 import { Context, ObjectId } from 'hydrooj';
 
 import { extractChatContent } from '../difficulty';
-import { cfgNumber, resolveProvider, truncate } from '../utils';
+import { cfgNumber, extractProblemContent, resolveProvider, truncate } from '../utils';
 import { effectiveCodeLines, extractStyleFingerprint } from './fingerprint';
 
 function compactDate(value: any) {
@@ -113,7 +113,7 @@ export async function generateProctorAiReview(ctx: Context, options: {
             tags: pdoc?.tag || [],
             nSubmit: pdoc?.nSubmit ?? pdoc?.stats?.nSubmit ?? null,
             nAccept: pdoc?.nAccept ?? pdoc?.stats?.nAccept ?? null,
-            content: truncate(pdoc?.content || '', Math.max(1200, Math.trunc(cfgNumber('maxProblemChars', 4000) / 2))),
+            content: truncate(extractProblemContent(pdoc?.content), Math.max(1200, Math.trunc(cfgNumber('maxProblemChars', 4000) / 2))),
         },
         session: {
             sid: session._id?.toHexString?.() || String(session._id || ''),

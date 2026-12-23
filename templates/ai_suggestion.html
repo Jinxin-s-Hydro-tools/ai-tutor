@@ -317,6 +317,26 @@
   .dialogue-bubble.bubble-student { background: #fff8e1; border-color: #ffe0a3; }
   .bubble-role { font-weight: bold; font-size: 13px; color: #555; margin-bottom: 4px; }
   .bubble-content { white-space: pre-wrap; word-break: break-word; }
+  .bubble-content.ai-md-rendered, .ai-hist-content.ai-md-rendered { white-space: normal; }
+  .ai-md-rendered > :first-child { margin-top: 0; }
+  .ai-md-rendered > :last-child { margin-bottom: 0; }
+  .ai-md-rendered p { margin: 0 0 8px; }
+  .ai-md-rendered h3, .ai-md-rendered h4 { margin: 10px 0 6px; font-size: 1em; font-weight: 700; line-height: 1.5; }
+  .ai-md-rendered ul, .ai-md-rendered ol { margin: 4px 0 8px; padding-left: 20px; }
+  .ai-md-rendered li { margin: 2px 0; }
+  .ai-md-rendered blockquote {
+    margin: 6px 0 8px; padding: 4px 10px; border-left: 3px solid #9ec2e0;
+    background: rgba(255,255,255,0.55); color: #465868;
+  }
+  .ai-md-rendered pre {
+    margin: 6px 0 8px; padding: 10px 12px; border-radius: 6px;
+    background: #f6f8fa; border: 1px solid #d9e2ec; overflow-x: auto;
+    white-space: pre; line-height: 1.5;
+  }
+  .ai-md-rendered pre code {
+    background: transparent; padding: 0; border-radius: 0;
+    font-family: Consolas, Menlo, monospace; font-size: 0.9em;
+  }
   .bubble-content code, .ai-result-box code,
   .dialogue-bubble :not(pre) > code {
     background: rgba(0,0,0,0.06); padding: 1px 5px; border-radius: 3px;
@@ -448,20 +468,118 @@
   var errorMessageEl = document.getElementById('ai-error-message');
   var errorOkBtn = document.getElementById('ai-error-ok');
 
-  // Convert single-backtick `x` to <code>x</code>, escaping HTML first.
-  function renderInline(s) {
-    var esc = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    return esc.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
-  // Re-render any server-rendered bubbles (escape + backticks → <code>)
+  function renderInlineMd(s) {
+    var esc = escapeHtml(s);
+    var codes = [];
+    esc = esc.replace(/`([^`\n]+)`/g, function (_, code) {
+      var token = '\u0000IC' + codes.length + '\u0000';
+      codes.push('<code>' + code + '</code>');
+      return token;
+    });
+    esc = esc.replace(/\*\*([^\n*]+?)\*\*/g, '<strong>$1</strong>');
+    esc = esc.replace(/(^|[\s（(「『“])\*([^\s*][^\n*]*?)\*(?=[\s）)」』”。，、；：,.!?！？]|$)/g, '$1<em>$2</em>');
+    return esc.replace(/\u0000IC(\d+)\u0000/g, function (_, i) { return codes[Number(i)] || ''; });
+  }
+
+  function renderInline(s) {
+    var src = String(s == null ? '' : s).replace(/\r\n/g, '\n');
+    if (!src.trim()) return '';
+    var blocks = [];
+    src = src.replace(/```[^\n`]*\n?([\s\S]*?)```/g, function (_, code) {
+      var token = '\u0000CB' + blocks.length + '\u0000';
+      blocks.push('<pre><code>' + escapeHtml(code.replace(/^\n|\n$/g, '')) + '</code></pre>');
+      return '\n' + token + '\n';
+    });
+    var unclosedFence = src.match(/```[^\n`]*\n([\s\S]*)$/);
+    if (unclosedFence) {
+      var uToken = '\u0000CB' + blocks.length + '\u0000';
+      blocks.push('<pre><code>' + escapeHtml(unclosedFence[1].replace(/^\n|\n$/g, '')) + '</code></pre>');
+      src = src.slice(0, unclosedFence.index) + '\n' + uToken + '\n';
+    }
+    var lines = src.split('\n');
+    var html = '';
+    var listTag = '';
+    var para = [];
+    function flushPara() {
+      if (!para.length) return;
+      html += '<p>' + para.map(renderInlineMd).join('<br>') + '</p>';
+      para = [];
+    }
+    function closeList() {
+      if (listTag) {
+        html += '</' + listTag + '>';
+        listTag = '';
+      }
+    }
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var cbMatch = line.trim().match(/^\u0000CB(\d+)\u0000$/);
+      if (cbMatch) {
+        flushPara(); closeList();
+        html += blocks[Number(cbMatch[1])] || '';
+        continue;
+      }
+      if (!line.trim()) {
+        flushPara(); closeList();
+        continue;
+      }
+      var heading = line.match(/^(#{1,4})\s+(.+)$/);
+      if (heading) {
+        flushPara(); closeList();
+        var level = Math.min(4, Math.max(3, heading[1].length + 1));
+        html += '<h' + level + '>' + renderInlineMd(heading[2]) + '</h' + level + '>';
+        continue;
+      }
+      var quote = line.match(/^>\s?(.*)$/);
+      if (quote) {
+        flushPara(); closeList();
+        html += '<blockquote>' + renderInlineMd(quote[1]) + '</blockquote>';
+        continue;
+      }
+      var ul = line.match(/^\s*[-*•·]\s+(.+)$/);
+      if (ul) {
+        flushPara();
+        if (listTag && listTag !== 'ul') closeList();
+        if (!listTag) { html += '<ul>'; listTag = 'ul'; }
+        html += '<li>' + renderInlineMd(ul[1]) + '</li>';
+        continue;
+      }
+      var ol = line.match(/^\s*\d+[.、)]\s+(.+)$/);
+      if (ol) {
+        flushPara();
+        if (listTag && listTag !== 'ol') closeList();
+        if (!listTag) { html += '<ol>'; listTag = 'ol'; }
+        html += '<li>' + renderInlineMd(ol[1]) + '</li>';
+        continue;
+      }
+      closeList();
+      para.push(line);
+    }
+    flushPara(); closeList();
+    return html.replace(/\u0000CB(\d+)\u0000/g, function (_, n) { return blocks[Number(n)] || ''; });
+  }
+
+  function renderInto(el, text) {
+    el.classList.add('ai-md-rendered');
+    el.innerHTML = renderInline(text);
+  }
+
+  // Re-render any server-rendered bubbles (safe Markdown rendering)
   Array.prototype.forEach.call(document.querySelectorAll('.bubble-content[data-raw]'), function (el) {
-    el.innerHTML = renderInline(el.textContent);
+    renderInto(el, el.textContent);
     el.removeAttribute('data-raw');
   });
   // Re-render history content entries
   Array.prototype.forEach.call(document.querySelectorAll('.ai-hist-content[data-hist-raw]'), function (el) {
-    el.innerHTML = renderInline(el.textContent);
+    renderInto(el, el.textContent);
     el.removeAttribute('data-hist-raw');
   });
 
@@ -493,6 +611,7 @@
     header.innerHTML = headerHtml;
     var body = document.createElement('div');
     body.className = 'bubble-content';
+    body.classList.add('ai-md-rendered');
     body.innerHTML = initialText ? renderInline(initialText) : '';
     bubble.appendChild(header);
     bubble.appendChild(body);
@@ -620,7 +739,7 @@
         var msg = '';
         try { var j = await resp.json(); msg = j.error || j.message || ''; } catch (e) { msg = resp.statusText; }
         showError(msg);
-        tutorBody.innerHTML = '<span style="color:#c0392b;">出错了：' + msg + '</span>';
+        tutorBody.innerHTML = '<p style="color:#c0392b;">出错了：' + escapeHtml(msg) + '</p>';
         setStatus(''); errored = true; return;
       }
 
@@ -628,7 +747,7 @@
       await streamInto(resp, tutorBody, function (ev) {
         if (ev.type === 'chunk') {
           full += ev.content;
-          tutorBody.innerHTML = renderInline(full);
+          renderInto(tutorBody, full);
         } else if (ev.type === 'done') {
           completed = true;
           if (balanceEl && typeof ev.balance === 'number') balanceEl.textContent = ev.balance;
@@ -647,13 +766,13 @@
         } else if (ev.type === 'error') {
           errored = true;
           showError(ev.error);
-          tutorBody.innerHTML += '\n\n<span style="color:#c0392b;">出错了：' + ev.error + '</span>';
+          tutorBody.innerHTML += '<p style="color:#c0392b;">出错了：' + escapeHtml(ev.error) + '</p>';
           setStatus('');
         }
       });
     } catch (e) {
       errored = true;
-      tutorBody.innerHTML += '\n\n<span style="color:#c0392b;">网络出错：' + e.message + '</span>';
+      tutorBody.innerHTML += '<p style="color:#c0392b;">网络出错：' + escapeHtml(e.message) + '</p>';
       setStatus('');
     } finally {
       if (!completed && !errored && full.trim()) {
@@ -699,7 +818,7 @@
       if (!resp.ok || !resp.body) {
         var msg = '';
         try { var j = await resp.json(); msg = j.error || ''; } catch (e) { msg = resp.statusText; }
-        tutorBody.innerHTML = '<span style="color:#c0392b;">出错了：' + msg + '</span>';
+        tutorBody.innerHTML = '<p style="color:#c0392b;">出错了：' + escapeHtml(msg) + '</p>';
         rstatus.innerHTML = '';
         btn.disabled = false; ta.disabled = false;
         return;
@@ -708,7 +827,7 @@
       await streamInto(resp, tutorBody, function (ev) {
         if (ev.type === 'chunk') {
           full += ev.content;
-          tutorBody.innerHTML = renderInline(full);
+          renderInto(tutorBody, full);
         } else if (ev.type === 'done') {
           completed = true;
           if (ev.interrupted) {
@@ -722,13 +841,13 @@
           var rb = document.getElementById('ai-reflection-box');
           if (rb) rb.style.display = 'none';
         } else if (ev.type === 'error') {
-          tutorBody.innerHTML += '\n<span style="color:#c0392b;">出错了：' + ev.error + '</span>';
+          tutorBody.innerHTML += '<p style="color:#c0392b;">出错了：' + escapeHtml(ev.error) + '</p>';
           rstatus.innerHTML = '';
           btn.disabled = false; ta.disabled = false;
         }
       });
     } catch (e) {
-      tutorBody.innerHTML += '\n<span style="color:#c0392b;">网络出错：' + e.message + '</span>';
+      tutorBody.innerHTML += '<p style="color:#c0392b;">网络出错：' + escapeHtml(e.message) + '</p>';
       rstatus.innerHTML = '';
       btn.disabled = false; ta.disabled = false;
     } finally {
@@ -762,7 +881,7 @@
       if (!resp.ok || !resp.body) {
         var msg = '';
         try { var j = await resp.json(); msg = j.error || ''; } catch (e) { msg = resp.statusText; }
-        tutorBody.innerHTML = '<span style="color:#c0392b;">出错了：' + msg + '</span>';
+        tutorBody.innerHTML = '<p style="color:#c0392b;">出错了：' + escapeHtml(msg) + '</p>';
         setStatus('');
         if (btn) btn.disabled = false;
         return;
@@ -770,7 +889,7 @@
       await streamInto(resp, tutorBody, function (ev) {
         if (ev.type === 'chunk') {
           full += ev.content;
-          tutorBody.innerHTML = renderInline(full);
+          renderInto(tutorBody, full);
         } else if (ev.type === 'done') {
           completed = true;
           if (ev.interrupted) {
@@ -781,13 +900,13 @@
           setStatus('回复完成 ✓');
           setTimeout(function () { window.location.reload(); }, 800);
         } else if (ev.type === 'error') {
-          tutorBody.innerHTML += '\n<span style="color:#c0392b;">出错了：' + ev.error + '</span>';
+          tutorBody.innerHTML += '<p style="color:#c0392b;">出错了：' + escapeHtml(ev.error) + '</p>';
           setStatus('');
           if (btn) btn.disabled = false;
         }
       });
     } catch (e) {
-      tutorBody.innerHTML += '\n<span style="color:#c0392b;">网络出错：' + e.message + '</span>';
+      tutorBody.innerHTML += '<p style="color:#c0392b;">网络出错：' + escapeHtml(e.message) + '</p>';
       setStatus('');
       if (btn) btn.disabled = false;
     } finally {
